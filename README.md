@@ -2,7 +2,7 @@
 
 REST and WebSocket service for EPICS process variables over **Channel Access (CA)** and **PV Access (PVA)**, built on [capva](https://pypi.org/project/capva/).
 
-Inspired by [pvws](https://github.com/ornl-epics/pvws) and [WEISS epicsWS](https://github.com/weiss-controls/weiss). This project provides similar WebSocket monitor style in Python for a simpler, readable codebase, and adds REST read, info, and put alongside live WebSocket subscriptions.
+Inspired by [pvws](https://github.com/ornl-epics/pvws) and [WEISS epicsWS](https://github.com/weiss-controls/weiss). This project provides similar WebSocket monitor style in Python for a simpler, readable codebase, and adds REST pvget, pvput, and pvinfo alongside live WebSocket subscriptions.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 40, "rankSpacing": 60}}}%%
@@ -78,7 +78,7 @@ All defaults live in `app/config.py`.
 | Endpoint | Purpose |
 |----------|------|
 | `WS /api/ws` | WebSocket interface for subscribe, unsubscribe and write  |
-| `GET/PUT /api/pv` | REST interface for get, put and info |
+| `GET/PUT /api/pv` | REST interface for pvget, pvput and pvinfo |
 | `GET /api/server` | REST interface for server status |
 
 **WebSocket**
@@ -93,6 +93,8 @@ Subscribe:
 {"type": "subscribe", "pvs": ["calcExample1"]}
 ```
 
+Response:
+
 ```json
 {"type": "update", "pv": "ca://calcExample1", "value": 45.0, "alarm": {"severity": 0, "status": 0, "message": "NO_ALARM"}, "timeStamp": {"secondsPastEpoch": 1782715414, "nanoseconds": 969679117, "userTag": 0}}
 ```
@@ -105,11 +107,13 @@ Subscribe:
 {"type": "update", "pv": "ca://calcExample1", "value": 46.0, "alarm": {"severity": 0, "status": 0, "message": "NO_ALARM"}, "timeStamp": {"secondsPastEpoch": 1782715415, "nanoseconds": 969655036, "userTag": 0}}
 ```
 
-Unsubscribe (no acknowledgement):
+Unsubscribe:
 
 ```json
 {"type": "unsubscribe", "pvs": ["calcExample1"]}
 ```
+
+No response
 
 **PV REST**
 
