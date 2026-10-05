@@ -54,7 +54,7 @@ pip install -r requirements.txt
 export EPICS_CA_ADDR_LIST=127.0.0.1   # Linux/macOS
 export EPICS_PVA_ADDR_LIST=127.0.0.1   # Linux/macOS
 
-python -m app.main
+python app.py
 ```
 
 Subscribe from Postman, curl/wscat or other HTTP/WebSocket clients.
