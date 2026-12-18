@@ -421,9 +421,12 @@ def _build_update(
     for key in _WS_UPDATE_FIELDS:
         if key in update and update[key] is not None:
             message[key] = update[key]
-    if attach_metadata:
-        pv_metadata = _metadata.get(prefixed_pv_name)
-        if pv_metadata:
+    pv_metadata = _metadata.get(prefixed_pv_name)
+    if pv_metadata:
+        # Monitor payloads may lack enum_strs until CTRL metadata is fetched.
+        if message.get("enumChoices") is None and pv_metadata.get("enumChoices"):
+            message["enumChoices"] = pv_metadata["enumChoices"]
+        if attach_metadata:
             _merge_metadata_fields(message, pv_metadata)
     return message
 

@@ -12,6 +12,7 @@ from app import ws_metadata_fetch
 from app import ws_subscriptions
 from app.ws_subscriptions import (
     _Channel,
+    _build_update,
     _cache_metadata_from_event,
     _channels,
     _connections,
@@ -241,6 +242,29 @@ def test_cache_metadata_from_event_requests_fetch_when_missing(
     request_mock.assert_called_once_with("ca://TEST:PV")
 
 
+def test_build_update_fills_enum_choices_from_metadata_cache() -> None:
+    choices = ["Single", "25Hz", "1Hz"]
+    _metadata["ca://ENUM"] = {"enumChoices": choices}
+    message = _build_update(
+        "ca://ENUM",
+        ca_raw_event("ENUM", value=1),
+        attach_metadata=False,
+    )
+    assert message["value"] == 1
+    assert message["enumChoices"] == choices
+    assert "display" not in message
+
+
+def test_build_update_prefers_event_enum_choices_over_cache() -> None:
+    _metadata["ca://ENUM"] = {"enumChoices": ["cached"]}
+    message = _build_update(
+        "ca://ENUM",
+        ca_raw_event("ENUM", value=0, enum_strs=("from-event", "x")),
+        attach_metadata=False,
+    )
+    assert message["enumChoices"] == ("from-event", "x")
+
+
 @pytest.mark.asyncio
 async def test_subscribe_fetches_metadata_async(
     monkeypatch: pytest.MonkeyPatch,
@@ -252,7 +276,8 @@ async def test_subscribe_fetches_metadata_async(
     await register_websocket(websocket)
 
     mock_pv = MagicMock()
-    mock_pv.info.return_value = {
+    get_data = MagicMock()
+    get_data.to_dict.return_value = {
         "display": {
             "units": "Counts",
             "precision": 0,
@@ -262,6 +287,7 @@ async def test_subscribe_fetches_metadata_async(
         "control": {"limitLow": 0.0, "limitHigh": 10.0},
         "valueAlarm": {"lowAlarmLimit": 1.0, "highAlarmLimit": 9.0},
     }
+    mock_pv.get.return_value = get_data
     mock_pv.monitor_raw.return_value = MagicMock()
 
     prefixed = prefixed_pv_name("TEST:PV")
@@ -279,7 +305,7 @@ async def test_subscribe_fetches_metadata_async(
                 await asyncio.sleep(0.02)
 
             assert _metadata[prefixed]["display"]["units"] == "Counts"
-            mock_pv.info.assert_called()
+            mock_pv.get.assert_called()
         finally:
             await stop_metadata_fetcher()
     await detach_ws_send_queue(websocket)

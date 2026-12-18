@@ -36,12 +36,16 @@ def metadata_has_values(meta: dict[str, Any]) -> bool:
     return False
 
 
-def _extract_metadata(info: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: info[key]
+def _extract_metadata(data: dict[str, Any]) -> dict[str, Any]:
+    meta = {
+        key: data[key]
         for key in _METADATA_FIELDS
-        if key in info and info[key] is not None
+        if key in data and data[key] is not None
     }
+    choices = data.get("enumChoices")
+    if choices:
+        meta["enumChoices"] = [str(c) for c in choices]
+    return meta
 
 
 def request(prefixed: str) -> None:
@@ -121,17 +125,19 @@ async def _fetch_one(prefixed: str) -> bool:
         return False
 
     try:
-        info = await asyncio.to_thread(
-            pv.info,
+        # get() includes enumChoices; runs off the CA callback thread.
+        pv_data = await asyncio.to_thread(
+            pv.get,
             timeout=settings.pv_io_timeout,
         )
     except Exception as exc:
         logger.debug("metadata fetch failed for %s: %s", prefixed, exc)
         return await _needs_retry_after_wait(prefixed, hooks)
 
-    meta = _extract_metadata(info)
-    if not metadata_has_values(meta):
-        logger.debug("metadata fetch returned no display/control for %s", prefixed)
+    data = pv_data.to_dict() if hasattr(pv_data, "to_dict") else pv_data
+    meta = _extract_metadata(data) if isinstance(data, dict) else {}
+    if not (metadata_has_values(meta) or meta.get("enumChoices")):
+        logger.debug("metadata fetch returned no display/control/enum for %s", prefixed)
         return await _needs_retry_after_wait(prefixed, hooks)
 
     await hooks.on_metadata_ready(prefixed, meta)
