@@ -51,6 +51,8 @@ class _Channel:
     pending: RawMonitorEvent | None = None
     last_sent_monotonic: float | None = None
     last_delivered_event: RawMonitorEvent | None = None
+    access_callback: Callable[[bool | None], None] | None = None
+    access_dirty: bool = False
 
 
 # Runtime
@@ -245,6 +247,10 @@ async def subscribe(websocket: WebSocket, pvname: str) -> str:
             pv = PVPool.getPV(prefixed)
             channel = _Channel(pv=pv)
             _channels[prefixed] = channel
+            channel.access_callback = (
+                lambda _write_access, prefixed=prefixed: _on_access_change(prefixed)
+            )
+            pv.add_access_callback(channel.access_callback)
             channel.monitor = pv.monitor_raw(
                 lambda event, prefixed=prefixed: _on_monitor_update(
                     prefixed, event
@@ -303,8 +309,14 @@ async def _dispatch_pending_loop() -> None:
 async def _dispatch_pending_tick() -> None:
     now = time.monotonic()
     to_deliver: list[tuple[str, RawMonitorEvent]] = []
+    access_redeliver: list[tuple[str, RawMonitorEvent]] = []
     with _pending_lock:
         for prefixed, channel in list(_channels.items()):
+            if channel.access_dirty:
+                channel.access_dirty = False
+                delivered = channel.last_delivered_event
+                if delivered is not None:
+                    access_redeliver.append((prefixed, delivered))
             event = channel.pending
             if event is None:
                 continue
@@ -322,6 +334,8 @@ async def _dispatch_pending_tick() -> None:
             channel.pending = None
             channel.last_sent_monotonic = now
             to_deliver.append((prefixed, event))
+    for prefixed, event in access_redeliver:
+        await _deliver_update(prefixed, event)
     for prefixed, event in to_deliver:
         await _deliver_update(prefixed, event)
 
@@ -334,6 +348,16 @@ def _on_monitor_update(prefixed_pv_name: str, event: RawMonitorEvent) -> None:
         if channel is None:
             return
         channel.pending = event
+
+
+def _on_access_change(prefixed_pv_name: str) -> None:
+    if _shutting_down:
+        return
+    with _pending_lock:
+        channel = _channels.get(prefixed_pv_name)
+        if channel is None:
+            return
+        channel.access_dirty = True
 
 
 def _cache_metadata_from_event(
@@ -428,6 +452,11 @@ def _build_update(
             message["enumChoices"] = pv_metadata["enumChoices"]
         if attach_metadata:
             _merge_metadata_fields(message, pv_metadata)
+    channel = _channels.get(prefixed_pv_name)
+    if channel is not None:
+        write_access = getattr(channel.pv, "write_access", None)
+        if write_access is True or write_access is False:
+            message["writeAccess"] = write_access
     return message
 
 
@@ -440,11 +469,16 @@ def _stop_channel(prefixed_pv_name: str) -> None:
     ws_metadata_fetch.clear(prefixed_pv_name)
 
     monitor = channel.monitor
+    access_callback = channel.access_callback
     channel.monitor = None
+    channel.access_callback = None
     channel.pending = None
     channel.last_delivered_event = None
+    channel.access_dirty = False
 
     try:
+        if access_callback is not None:
+            channel.pv.remove_access_callback(access_callback)
         if monitor is not None:
             channel.pv.clear_monitor(monitor)
         PVPool.releasePV(channel.pv)

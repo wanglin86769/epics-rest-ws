@@ -21,6 +21,7 @@ from app.ws_subscriptions import (
     _message_has_metadata,
     _metadata_sent,
     _on_monitor_update,
+    _on_access_change,
     register_websocket,
     subscribe,
     start_metadata_fetcher,
@@ -178,6 +179,37 @@ async def test_dispatch_respects_throttle_interval(
 
 
 @pytest.mark.asyncio
+async def test_dispatch_redelivers_when_write_access_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "scalar_throttle_interval", 10.0)
+    monkeypatch.setattr(settings, "array_throttle_interval", 10.0)
+    websocket = await _websocket_with_queue()
+    mock_pv = MagicMock()
+    mock_pv.write_access = True
+    channel = _Channel(pv=mock_pv)
+    channel.websockets.add(websocket)
+    _channels["TEST:PV"] = channel
+
+    channel.pending = ca_raw_event("TEST:PV", value=1.0)
+    await _dispatch_pending_tick()
+    await flush_ws_send_queue(websocket)
+    first = json.loads(websocket.send_text.await_args.args[0])
+    assert first["writeAccess"] is True
+
+    mock_pv.write_access = False
+    _on_access_change("TEST:PV")
+    await _dispatch_pending_tick()
+    await flush_ws_send_queue(websocket)
+
+    assert websocket.send_text.await_count == 2
+    second = json.loads(websocket.send_text.await_args.args[0])
+    assert second["value"] == 1.0
+    assert second["writeAccess"] is False
+    await detach_ws_send_queue(websocket)
+
+
+@pytest.mark.asyncio
 async def test_deliver_update_marks_metadata_sent() -> None:
     websocket = await _websocket_with_queue()
     channel = _Channel(pv=MagicMock())
@@ -255,6 +287,30 @@ def test_build_update_fills_enum_choices_from_metadata_cache() -> None:
     assert "display" not in message
 
 
+def test_build_update_includes_write_access() -> None:
+    mock_pv = MagicMock()
+    mock_pv.write_access = False
+    _channels["ca://TEST:PV"] = _Channel(pv=mock_pv)
+    message = _build_update(
+        "ca://TEST:PV",
+        ca_raw_event("TEST:PV", value=1.0),
+        attach_metadata=False,
+    )
+    assert message["writeAccess"] is False
+
+
+def test_build_update_omits_unknown_write_access() -> None:
+    mock_pv = MagicMock()
+    mock_pv.write_access = None
+    _channels["ca://TEST:PV"] = _Channel(pv=mock_pv)
+    message = _build_update(
+        "ca://TEST:PV",
+        ca_raw_event("TEST:PV", value=1.0),
+        attach_metadata=False,
+    )
+    assert "writeAccess" not in message
+
+
 def test_build_update_prefers_event_enum_choices_over_cache() -> None:
     _metadata["ca://ENUM"] = {"enumChoices": ["cached"]}
     message = _build_update(
@@ -289,6 +345,7 @@ async def test_subscribe_fetches_metadata_async(
     }
     mock_pv.get.return_value = get_data
     mock_pv.monitor_raw.return_value = MagicMock()
+    mock_pv.write_access = None
 
     prefixed = prefixed_pv_name("TEST:PV")
 
@@ -306,6 +363,7 @@ async def test_subscribe_fetches_metadata_async(
 
             assert _metadata[prefixed]["display"]["units"] == "Counts"
             mock_pv.get.assert_called()
+            mock_pv.add_access_callback.assert_called_once()
         finally:
             await stop_metadata_fetcher()
     await detach_ws_send_queue(websocket)

@@ -107,6 +107,9 @@ Response:
 {"type": "update", "pv": "ca://calcExample1", "value": 46.0, "alarm": {"severity": 0, "status": 0, "message": "NO_ALARM"}, "timeStamp": {"secondsPastEpoch": 1782715415, "nanoseconds": 969655036, "userTag": 0}}
 ```
 
+When CA write rights are known, every `update` also includes `"writeAccess": true` or `"writeAccess": false`. The field is omitted while rights are unknown (disconnected CA, or PVA). Access-rights changes redeliver the last update with the new `writeAccess`. `GET /api/pv/info` includes `writeAccess` when capva can report it. Writes are not rejected by this field; the IOC still enforces access security.
+
+
 Unsubscribe:
 
 ```json

@@ -161,6 +161,7 @@ def test_read_pv_info_single(
     mock_pv.info.return_value = {
         "display": {"units": "mm"},
         "ip": "192.168.1.10",
+        "writeAccess": False,
     }
     mock_get_pv.return_value = mock_pv
 
@@ -170,6 +171,7 @@ def test_read_pv_info_single(
     body = response.json()
     assert body["success"] is True
     assert body["data"]["ip"] == "192.168.1.10"
+    assert body["data"]["writeAccess"] is False
     mock_get_pv.assert_called_once_with(prefixed_pv_name("TEST:PV"))
     mock_release_pv.assert_called_once_with(mock_pv)
 
